@@ -248,10 +248,11 @@ BLOCKERS (B-010/B-012/B-015 RESOLVED), DECISIONS (D-016..D-018) and EVIDENCE
   URL. Also wired the existing per-user `proxy` setting into Rust source HTTP
   (HTTP/SOCKS5/system/direct) and Dart image/cover downloads, so sources that
   work on the phone behind a VPN/proxy can be routed from the NAS. Local
-  snapshot: 18/34 readable; hitomi/baozi/wnacg verified end-to-end with
-  chapters and image proxy. Remaining failures are upstream TLS/DNS/Cloudflare,
+  snapshot: 18/34 readable (NAS 19/34); hitomi/baozi/wnacg verified end-to-end
+  with chapters and image proxy. Remaining failures are upstream TLS/DNS/Cloudflare,
   dead demo servers or changed APIs; errors are shown with their real stage.
-  Tests: 81 backend / 30 frontend.
+  Tests: 81 backend / 30 frontend. CI run `50979655515` passed; deployed to
+  NAS after backing up the DB, with the real container re-checked.
 
 ## Next
 

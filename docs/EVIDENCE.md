@@ -1246,7 +1246,7 @@ Every acceptance item is backed by a reproducible command, output summary and
   pages and a 148698-byte WebP through `/api/image`; the temporary diagnostic
   session was deleted after the checks.
 
-## E-33 — Source regressions after upstream site changes; state + proxy parity (2026-12-22) — PASS (local snapshot)
+## E-33 — Source regressions after upstream site changes; state + proxy parity (2026-12-22) — PASS (local snapshot + NAS)
 
 - Reported issue: after several weeks many comic sources stopped working again.
 - Diagnosis: re-ran authenticated readability checks for all 34 admin sources on
@@ -1275,7 +1275,7 @@ Every acceptance item is backed by a reproducible command, output summary and
     downloads for explicit HTTP proxies. This is the supported way to route
     sources that work on a phone VPN/proxy but are TLS-blocked from the NAS.
 - Local verification against a consistent snapshot of the NAS database:
-  - All 34 sources checked; 18 are readable after the fixes.
+  - All 34 sources checked; 18 are readable locally (19 on NAS after deploy).
   - hitomi: `check` readable (catalog/details/pages/image all ok); end-to-end
     `/api/comic/hitomi/4423251` -> chapter `0` returned 5 AVIF pages, image
     proxy returned a 162241-byte AVIF. loadInfo 4.3 s, loadEp 1.0 s (the second
@@ -1284,16 +1284,24 @@ Every acceptance item is backed by a reproducible command, output summary and
     returned a 240380-byte WebP.
   - wnacg: `check` readable; single-gallery comic `416618` returned 97 WebP
     pages (previously 404); image proxy returned a 49604-byte WebP.
-  - Remaining 16 failures are external: TLS/DNS/refused (ManHuaGui, comic_walker,
-    happy, mh1234, kavita demo), Cloudflare/403 (ccc, ikmmh,
-    mh18, manhuaren, mycomic, shonen jump+), dead/changed upstream APIs
-    (lizimh page probe, shonen ranking, ykmh 520), demo/login configuration
-    (komga, lanraragi, picacg). Errors are surfaced with their real stage and
-    message; proxy support is available for blocked network paths.
+  - Remaining 15 failures on NAS are external: TLS/DNS/refused (ManHuaGui,
+    comic_walker, happy, mh1234, kavita demo), Cloudflare/403 (ccc, ikmmh,
+    mh18, mycomic), dead/changed upstream APIs (lizimh page probe, shonen
+    ranking, ykmh 520), demo/login configuration (komga,
+    lanraragi, picacg). Errors are surfaced with their real stage and message;
+    proxy support is available for blocked network paths.
   - Proxy regression tests: a local HTTP proxy is used for a source `Network.get`
     and for `/api/image/cover`; both succeed without DNS resolution of the
     target host. State regression test covers a class field set in `loadInfo`
     and read in a separate `loadEp` call.
 - Tests: `dart analyze` clean, `dart test` **81/81**; frontend typecheck/build
   pass, `npm test` **30/30**.
-- CI/NAS: to be filled after deployment.
+- CI: run `50979655515` (commit `b48f851`) succeeded (backend analyze/tests,
+  frontend typecheck/tests/build, Docker image push).
+- NAS: DB backed up to `data/venera.db.bak-20261222`; compose pull/up done,
+  container `Up (healthy)`. Authenticated checks: 19/34 readable, including
+  hitomi 21.8 s, baozi 2.9 s, wnacg 11.1 s, manhuaren 4.6 s (previously
+  skipped), copy_manga 18.0 s and copy_manga_multi_accounts 15.7 s. Real
+  container reading: hitomi `4423251` -> 5 images, image proxy 162241-byte
+  AVIF; wnacg `416618` -> 97 images, image proxy 49604-byte WebP. The
+  temporary diagnostic session was deleted after the checks.
