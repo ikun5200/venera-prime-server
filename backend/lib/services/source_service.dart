@@ -43,6 +43,11 @@ class SourceService {
   final ContentCacheService contentCache;
   final _lock = _KeyedLock();
 
+  /// Mutable source instance fields (caches, tokens, pagination cursors) that
+  /// the original app keeps because it runs one long-lived JS instance. The
+  /// sidecar is stateless per call, so carry changed fields between calls.
+  final Map<String, Map<String, Object?>> _jsState = {};
+
   SourceService({
     required this.config,
     required this.db,
@@ -82,6 +87,8 @@ class SourceService {
       'data': data,
       'settings': SourcePatches.settings(source.key, source.settings),
       'cookies': repository.cookies(userId),
+      'proxy': (settingsRepository.get(userId, 'proxy') ?? 'system').toString(),
+      'state': _jsState['$userId|${source.key}'] ?? <String, Object?>{},
     };
   }
 
@@ -148,6 +155,11 @@ class SourceService {
           Log.info('JS $title: $content', userId: userId);
         }
       }
+    }
+    final state = response['state'];
+    if (state is Map) {
+      _jsState['$userId|${source.key}'] =
+          state.map((k, v) => MapEntry(k.toString(), v));
     }
   }
 
@@ -235,6 +247,7 @@ class SourceService {
       preserveData: true,
     );
     contentCache.invalidate(userId, sourceKey: key);
+    _jsState.remove('$userId|$key');
     if (libraryId != null) {
       repository.setProvenance(
         userId,
@@ -311,6 +324,7 @@ class SourceService {
       preserveData: true,
     );
     contentCache.invalidate(userId, sourceKey: key);
+    _jsState.remove('$userId|$key');
     audit.log('source_update', userId: userId, ip: ip, detail: {'key': key});
     return repository.get(userId, key)!;
   }
@@ -459,6 +473,7 @@ class SourceService {
     data['settings'] = settings;
     repository.saveData(userId, key, data);
     contentCache.invalidate(userId, sourceKey: key);
+    _jsState.remove('$userId|$key');
   }
 
   /// Source settings are defined by the script with optional defaults and a
@@ -532,6 +547,7 @@ class SourceService {
     final encrypted = await _encryptAccount(data);
     repository.saveData(userId, key, encrypted);
     contentCache.invalidate(userId, sourceKey: key);
+    _jsState.remove('$userId|$key');
     audit.log('source_login',
         userId: userId, detail: {'key': key, 'kind': 'password'});
   }
@@ -551,6 +567,7 @@ class SourceService {
     data['account'] = 'ok';
     repository.saveData(userId, key, data);
     contentCache.invalidate(userId, sourceKey: key);
+    _jsState.remove('$userId|$key');
     audit.log('source_login',
         userId: userId, detail: {'key': key, 'kind': 'cookies'});
   }
@@ -583,6 +600,7 @@ class SourceService {
     data['account'] = 'ok';
     repository.saveData(userId, key, data);
     contentCache.invalidate(userId, sourceKey: key);
+    _jsState.remove('$userId|$key');
     audit.log('source_login',
         userId: userId, detail: {'key': key, 'kind': 'cookies'});
   }
@@ -600,6 +618,7 @@ class SourceService {
     data['account'] = null;
     repository.saveData(userId, key, data);
     contentCache.invalidate(userId, sourceKey: key);
+    _jsState.remove('$userId|$key');
     audit.log('source_logout', userId: userId, detail: {'key': key});
   }
 

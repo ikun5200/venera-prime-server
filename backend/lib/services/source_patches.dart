@@ -10,7 +10,16 @@ class SourcePatches {
 
   /// Returns the script that should actually be executed for [key].
   static String script(String key, String script) {
-    if (key != 'baozi') return script;
+    var patched = script;
+    if (key == 'baozi') {
+      patched = _patchBaozi(patched);
+    } else if (key == 'wnacg') {
+      patched = _patchWnacg(patched);
+    }
+    return patched;
+  }
+
+  static String _patchBaozi(String script) {
     var patched = script;
     // `baozi` reads chapter pages from appcn.baozimh.com, which is now
     // behind a Cloudflare challenge. The main site serves the identical
@@ -32,6 +41,17 @@ class SourcePatches {
         'let imgUrl = imgNode.attributes?.["data-src"] || imgNode.querySelector(".comic-contain__item")?.attributes?.["data-src"];',
       );
     }
+    // The section title changed from `div.catalog-title` to
+    // `h2.catalog-title`; keep both selectors for old/new mirrors.
+    patched = patched.replaceAll(
+      'part.querySelector("div.catalog-title").text.trim()',
+      'part.querySelector("h2.catalog-title, div.catalog-title").text.trim()',
+    );
+    // The detail page author moved from `h2` to `div`.
+    patched = patched.replaceAll(
+      '"h2.comics-detail__author"',
+      '"div.comics-detail__author, h2.comics-detail__author"',
+    );
     // The source ignores the signin API's `result` flag, so wrong credentials
     // silently produce an empty TSID cookie and look like a successful login.
     if (!patched.contains('if (!json.result)')) {
@@ -41,6 +61,17 @@ class SourcePatches {
       );
     }
     return patched;
+  }
+
+  static String _patchWnacg(String script) {
+    // Single-gallery comics have no chapter map. The backend passes the
+    // implicit chapter id "0", but the source used `epId || comicId`, which is
+    // truthy for "0" and builds `/photos-gallery-aid-0.html` (404). Treat the
+    // implicit id like a missing chapter id.
+    return script.replaceAll(
+      r'`${this.baseUrl}/photos-gallery-aid-${epId || comicId}.html`',
+      r'`${this.baseUrl}/photos-gallery-aid-${epId && epId !== "0" ? epId : comicId}.html`',
+    );
   }
 
   /// Settings descriptors passed to the JS runtime and shown by the UI.

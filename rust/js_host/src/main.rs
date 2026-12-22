@@ -71,6 +71,122 @@ globalThis.sendMessage = function(msg) {
   if (msg && __asyncMethods.has(msg.method)) return Promise.resolve(r);
   return r;
 };
+// The Flutter app keeps one QuickJS instance alive, so source fields such as
+// `galleryCache` or `searchResultCaches` survive across calls. The sidecar
+// creates a fresh runtime per request; carry changed mutable fields in the
+// request context so stateful sources behave the same way.
+globalThis.__stateSkip = new Set([
+  'name', 'key', 'version', 'minAppVersion', 'url', 'settings', 'translation',
+  'account', 'explore', 'search', 'category', 'categoryComics', 'comic',
+  'favorites', 'cookieFields', 'webviewLoginUrl', 'registerWebsite'
+]);
+globalThis.__stateEncode = function(v, seen) {
+  if (v === undefined) return {__undef: true};
+  if (typeof v === 'function' || typeof v === 'symbol') return undefined;
+  if (typeof v === 'bigint') return {__bigint: String(v)};
+  if (v === null || typeof v !== 'object') return v;
+  if (seen.has(v)) throw new Error('cycle');
+  seen.add(v);
+  try {
+    if (v instanceof Date) return {__date: v.toISOString()};
+    if (v instanceof Map) {
+      return {__map: Array.from(v.entries()).map(([k, val]) => [
+        __stateEncode(k, seen), __stateEncode(val, seen)
+      ])};
+    }
+    if (v instanceof Set) {
+      return {__set: Array.from(v).map(x => __stateEncode(x, seen))};
+    }
+    if (v instanceof ArrayBuffer) {
+      return {__bytes: Array.from(new Uint8Array(v)), __view: false};
+    }
+    if (ArrayBuffer.isView(v)) {
+      return {__bytes: Array.from(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)), __view: true};
+    }
+    if (Array.isArray(v)) return v.map(x => __stateEncode(x, seen));
+    const o = {};
+    for (const k of Object.keys(v)) {
+      const x = __stateEncode(v[k], seen);
+      if (x !== undefined) o[k] = x;
+    }
+    return o;
+  } finally {
+    seen.delete(v);
+  }
+};
+globalThis.__stateDecode = function(v) {
+  if (v && typeof v === 'object') {
+    if (v.__undef) return undefined;
+    if ('__date' in v) return new Date(v.__date);
+    if ('__map' in v) return new Map(v.__map.map(([k, val]) => [
+      __stateDecode(k), __stateDecode(val)
+    ]));
+    if ('__set' in v) return new Set(v.__set.map(__stateDecode));
+    if ('__bytes' in v) {
+      return v.__view
+        ? new Uint8Array(v.__bytes)
+        : new Uint8Array(v.__bytes).buffer;
+    }
+    if (Array.isArray(v)) return v.map(__stateDecode);
+    const o = {};
+    for (const k of Object.keys(v)) o[k] = __stateDecode(v[k]);
+    return o;
+  }
+  return v;
+};
+globalThis.__stateBaseline = function(src) {
+  const initial = {};
+  for (const k of Object.keys(src)) {
+    if (__stateSkip.has(k)) continue;
+    if (typeof src[k] === 'function') continue;
+    try {
+      initial[k] = JSON.stringify(__stateEncode(src[k], new Set()));
+    } catch (e) {}
+  }
+  return initial;
+};
+globalThis.__stateRestore = function(src, incoming) {
+  if (!incoming || typeof incoming !== 'object') return;
+  for (const k of Object.keys(incoming)) {
+    if (__stateSkip.has(k)) continue;
+    try {
+      src[k] = __stateDecode(incoming[k]);
+    } catch (e) {}
+  }
+};
+globalThis.__stateDiff = function(src, initial, incoming) {
+  const out = {};
+  if (incoming && typeof incoming === 'object') {
+    for (const k of Object.keys(incoming)) {
+      if (__stateSkip.has(k)) continue;
+      if (Object.prototype.hasOwnProperty.call(src, k)) out[k] = incoming[k];
+    }
+  }
+  for (const k of Object.keys(src)) {
+    if (__stateSkip.has(k)) continue;
+    const v = src[k];
+    if (typeof v === 'function' || typeof v === 'symbol') continue;
+    let enc, text;
+    try {
+      enc = __stateEncode(v, new Set());
+      text = JSON.stringify(enc);
+    } catch (e) {
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(initial, k) && initial[k] === text) {
+      delete out[k];
+      continue;
+    }
+    if (text !== undefined && text.length < 1000000) out[k] = enc;
+  }
+  let serialized;
+  try {
+    serialized = JSON.stringify(out);
+  } catch (e) {
+    return {};
+  }
+  return serialized.length > 4000000 ? {} : out;
+};
 "#;
 
 const PATCH: &str = r#"
@@ -93,6 +209,28 @@ const WEB_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.
 /// Some APIs (notably MangaDex) challenge a browser UA coming from a
 /// non-browser TLS stack, but accept the Dart client UA the Flutter app uses.
 const DART_UA: &str = "Dart/3.5 (dart:io)";
+
+/// Returns `(explicit_proxy, use_env_proxy)`. The settings screen stores
+/// `system`, `direct`, or `host:port` / `user:pass@host:port`; ureq wants a
+/// scheme, so plain host:port values become HTTP proxies.
+fn parse_proxy_setting(raw: &str) -> (Option<String>, bool) {
+    let value = raw.trim();
+    if value.is_empty() || value.eq_ignore_ascii_case("system") {
+        return (None, true);
+    }
+    if value.eq_ignore_ascii_case("direct")
+        || value.eq_ignore_ascii_case("none")
+        || value.eq_ignore_ascii_case("off")
+    {
+        return (None, false);
+    }
+    let normalized = if value.contains("://") {
+        value.to_string()
+    } else {
+        format!("http://{value}")
+    };
+    (Some(normalized), false)
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct CookieRec {
@@ -136,6 +274,8 @@ struct HostState {
     cookies: Vec<CookieRec>,
     locale: String,
     platform: String,
+    proxy: Option<String>,
+    use_env_proxy: bool,
     logs: Vec<LogEntry>,
     clipboard: Option<String>,
     docs: HashMap<i64, HtmlDoc>,
@@ -148,6 +288,11 @@ impl HostState {
             .cloned()
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
+        let proxy_raw = context
+            .get("proxy")
+            .and_then(|v| v.as_str())
+            .unwrap_or("system");
+        let (proxy, use_env_proxy) = parse_proxy_setting(proxy_raw);
         HostState {
             data: context.get("data").cloned().unwrap_or_else(|| json!({})),
             settings: context
@@ -165,6 +310,8 @@ impl HostState {
                 .and_then(|v| v.as_str())
                 .unwrap_or("linux")
                 .to_string(),
+            proxy,
+            use_env_proxy,
             logs: Vec::new(),
             clipboard: None,
             docs: HashMap::new(),
@@ -685,18 +832,30 @@ globalThis.__error = null;
     let args = request.get("args").cloned().unwrap_or_else(|| json!([]));
     let args_literal = serde_json::to_string(&args.to_string()).unwrap();
     let method_literal = serde_json::to_string(method).unwrap();
+    let state_value = request
+        .get("context")
+        .and_then(|c| c.get("state"))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let state_json = serde_json::to_string(&state_value).unwrap_or_else(|_| "{}".to_string());
+    let state_literal = serde_json::to_string(&state_json).unwrap();
     let call_code = format!(
         r#"
 globalThis.__done = 0;
 globalThis.__result = null;
 globalThis.__error = null;
+globalThis.__state = {state_literal};
 (async () => {{
+  let initial = null;
   try {{
     const src = globalThis.__src;
     if (!src) throw new Error('Source is not registered');
     if (typeof src.init === 'function') {{
       try {{ await src.init(); }} catch (e) {{}}
     }}
+    const incomingState = JSON.parse({state_literal});
+    initial = __stateBaseline(src);
+    __stateRestore(src, incomingState);
     const parts = {method_literal}.split('.');
     let recv = src;
     for (let i = 0; i < parts.length - 1; i++) {{
@@ -712,6 +871,11 @@ globalThis.__error = null;
     globalThis.__error = (e && e.message ? String(e.message) : String(e)) +
       (e && e.stack ? "\n" + String(e.stack) : "");
   }} finally {{
+    if (initial) {{
+      try {{
+        globalThis.__state = JSON.stringify(__stateDiff(globalThis.__src, initial, JSON.parse({state_literal})));
+      }} catch (e) {{}}
+    }}
     globalThis.__done = 1;
   }}
 }})();
@@ -757,7 +921,15 @@ globalThis.__error = null;
         Some(text) => serde_json::from_str(&text).unwrap_or(Value::Null),
         None => Value::Null,
     };
-    Ok(json!({"result": value}))
+    let state_json: Option<String> = ctx
+        .globals()
+        .get::<_, Option<String>>("__state")
+        .ok()
+        .flatten();
+    let state_value = state_json
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| json!({}));
+    Ok(json!({"result": value, "state": state_value}))
 }
 
 fn drain_jobs(ctx: &rquickjs::Ctx<'_>, deadline: Instant, max_idle: usize) {
@@ -1172,12 +1344,29 @@ fn http_call(state: &Rc<RefCell<HostState>>, msg: &Value) -> Result<Value, Strin
     }
     let want_bytes = msg.get("bytes").and_then(|v| v.as_bool()).unwrap_or(false);
 
-    let agent = ureq::AgentBuilder::new()
+    let (proxy, use_env_proxy) = {
+        let st = state.borrow();
+        (st.proxy.clone(), st.use_env_proxy)
+    };
+    let mut builder = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_millis(15_000))
         .timeout_read(Duration::from_millis(25_000))
         .timeout_write(Duration::from_millis(25_000))
         .redirects(10)
-        .build();
+        .try_proxy_from_env(use_env_proxy);
+    if let Some(proxy) = proxy {
+        match ureq::Proxy::new(&proxy) {
+            Ok(parsed) => builder = builder.proxy(parsed),
+            Err(error) => {
+                state.borrow_mut().log(
+                    "warning",
+                    "proxy",
+                    format!("Invalid proxy setting {proxy}: {error}"),
+                );
+            }
+        }
+    }
+    let agent = builder.build();
     let retries = env_usize("VENERA_HTTP_RETRIES", 2).min(5);
 
     let mut status = 0i64;
@@ -1643,7 +1832,13 @@ fn html_call(state: &Rc<RefCell<HostState>>, msg: &Value) -> Result<Value, Strin
             };
             let element = match get_element(doc, element_key) {
                 Some(e) => e,
-                None => return Ok(Value::Null),
+                None => {
+                    return Ok(if function == "dom_querySelector" {
+                        Value::Null
+                    } else {
+                        json!([])
+                    })
+                }
             };
             if function == "dom_querySelector" {
                 let found = element.select(&selector).next().map(|e| e.id());
@@ -1661,7 +1856,13 @@ fn html_call(state: &Rc<RefCell<HostState>>, msg: &Value) -> Result<Value, Strin
                 Some(e) => e,
                 None => return Ok(json!([])),
             };
-            let ids: Vec<NodeId> = element.children().map(|e| e.id()).collect();
+            // DOM `children` excludes text/comment nodes. Using the raw tree
+            // iterator included whitespace between tags, so `children[1]`
+            // could be a text node whose `.text` is null.
+            let ids: Vec<NodeId> = element
+                .children()
+                .filter_map(|node| ElementRef::wrap(node).map(|e| e.id()))
+                .collect();
             let keys: Vec<i64> = ids.into_iter().map(|id| add_element(doc, id)).collect();
             Ok(json!(keys))
         }

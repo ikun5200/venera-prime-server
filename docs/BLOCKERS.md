@@ -70,15 +70,21 @@ is: record, choose the most conservative/complete option, continue.
   because no shipped source or test depends on it.
 - Impact: 7z import is unavailable; zip/cbz (the common formats) work.
 
-## B-009 — Proxy, DNS overrides and certificate settings are not enforced
-- Issue: the settings are stored and validated, but the Rust source HTTP client
-  (`ureq`) uses the system resolver and rustls defaults. The proxy/DNS/ignore-
-  certificate options are not wired into it.
-- Conservative choice: keep the settings for parity and document the gap; the
-  server itself should be deployed with a working system proxy/DNS. Image proxy
-  requests use Dart `http`, which likewise uses the system network.
-- Impact: per-user proxy/DNS overrides and disabling TLS verification have no
-  effect on source requests.
+## B-009 — DNS overrides and certificate settings are not enforced (proxy RESOLVED)
+- Issue: DNS override lists and “ignore certificate errors” are stored but not
+  wired into rustls/ureq or Dart's HTTP client. The proxy setting used to be
+  stored-only as well.
+- Resolved (E-33): `proxy` is now passed to the JS sidecar and honored by the
+  Rust source client (`system` = environment proxy, `direct`, explicit HTTP or
+  SOCKS5 proxy, optional `user:pass@`). Image/cover downloads honor an explicit
+  HTTP proxy via `HttpClient.findProxy`. The network settings page already
+  exposes this field.
+- Conservative choice for the remaining gaps: keep DNS/certificate settings for
+  parity and document that the server should use a working system resolver; a
+  custom proxy is the supported way to route blocked sites.
+- Impact: users can configure an HTTP/SOCKS proxy in Settings → Network to make
+  App-only sources work on the server; DNS overrides and disabling TLS
+  verification still have no effect.
 
 ## B-010 — Linked network-folder sync / network→local import (RESOLVED)
 - Resolved: `/api/favorites/import-network` creates a local folder, records the

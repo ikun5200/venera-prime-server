@@ -100,6 +100,26 @@ Compatibility additions:
   checked and read through the app's implicit chapter id `"0"`.
 - Source readability checks allow 30 s per stage, matching the JS-host timeout;
   a first e-hentai image can take ~19 s while it resolves the page key.
+- **Source instance state survives across calls.** The Flutter app keeps one
+  QuickJS instance alive, so fields like hitomi's `galleryCache`,
+  `categoryResultCache`, `searchResultCaches`, nhentai's `tagIdCache` or
+  lizimh's `_searchCache` persist. The sidecar still creates a fresh runtime
+  per request, but captures changed non-config fields (including Map/Set/Date)
+  after each call and restores them in the next `context.state`. State is kept
+  per user+source in memory, capped at 4 MiB, and cleared on source
+  update/login/logout/settings changes.
+- `HtmlElement.children` returns **element** children only, matching DOM
+  `children`; text/whitespace nodes are exposed via `nodes`. The previous tree
+  iterator included newline text nodes, so `<tr>\n<td>` made `children[1]` a
+  text node and hitomi failed with `null.trim`. `querySelectorAll` on a
+  non-element now returns `[]` instead of null.
+- Runtime `SourcePatches` also cover site changes without touching installed
+  scripts: baozi's `h2.catalog-title` / `div.comics-detail__author` markup and
+  wnacg's single-gallery implicit chapter `"0"` URL fallback.
+- The per-user `proxy` setting is now enforced: `system` uses environment proxy
+  variables, `direct` forces direct connections, and `host:port` /
+  `user:pass@host:port` routes source HTTP through an HTTP or SOCKS5 proxy.
+  Image/cover downloads honor explicit HTTP proxies as well.
 
 ## Source lifecycle
 

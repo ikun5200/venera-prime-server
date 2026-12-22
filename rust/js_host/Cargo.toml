@@ -7,7 +7,7 @@ edition = "2021"
 rquickjs = { version = "0.9", features = ["array-buffer"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-ureq = { version = "2.12", features = ["gzip"] }
+ureq = { version = "2.12", features = ["gzip", "socks-proxy"] }
 scraper = "0.22"
 ego-tree = "0.10"
 base64 = "0.22"

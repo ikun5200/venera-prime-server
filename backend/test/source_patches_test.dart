@@ -19,6 +19,32 @@ void main() {
     expect(SourcePatches.script('baozi', patched), patched);
   });
 
+  test('baozi section title accepts the new h2 markup', () {
+    const original =
+        'let title = part.querySelector("div.catalog-title").text.trim();';
+    final patched = SourcePatches.script('baozi', original);
+    expect(patched,
+        contains('part.querySelector("h2.catalog-title, div.catalog-title")'));
+    expect(SourcePatches.script('baozi', patched), patched);
+  });
+
+  test('baozi author accepts the div.comics-detail__author markup', () {
+    const original =
+        'document.querySelector("h2.comics-detail__author").text.trim()';
+    final patched = SourcePatches.script('baozi', original);
+    expect(patched,
+        contains('div.comics-detail__author, h2.comics-detail__author'));
+    expect(SourcePatches.script('baozi', patched), patched);
+  });
+
+  test('wnacg single-gallery chapter id 0 falls back to the comic id', () {
+    const original =
+        r'let res = await Network.get(`${this.baseUrl}/photos-gallery-aid-${epId || comicId}.html`, {})';
+    final patched = SourcePatches.script('wnacg', original);
+    expect(patched, contains('epId && epId !== "0" ? epId : comicId'));
+    expect(SourcePatches.script('wnacg', patched), patched);
+  });
+
   test('baozi settings use a reachable mirror when the default is blocked', () {
     final source = {
       'domains': {

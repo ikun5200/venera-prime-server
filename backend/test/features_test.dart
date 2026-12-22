@@ -635,4 +635,59 @@ class GallerySource extends ComicSource {
     expect(check.body['status'], 'readable', reason: '${check.body}');
     expect((check.body['stages'] as Map)['pages'], 'ok');
   });
+
+  test('cover downloads honor an explicit per-user proxy', () async {
+    final png = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+    final proxy = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => proxy.close(force: true));
+    proxy.listen((request) async {
+      request.response.headers.contentType = ContentType('image', 'png');
+      request.response.add(png);
+      await request.response.close();
+    });
+    final saved = await admin
+        .patch('/api/settings', {'proxy': '127.0.0.1:${proxy.port}'});
+    expect(saved.status, 200, reason: '${saved.body}');
+
+    final url =
+        Uri.encodeComponent('http://does-not-resolve.invalid/cover.png');
+    final response = await admin.rawRequest('GET', '/api/image/cover?url=$url');
+    expect(response.status, 200);
+    expect(response.bytes, png);
+  });
+
+  test('source instance state survives across separate JS calls', () async {
+    const script = r'''
+class StateSource extends ComicSource {
+  name = "State"; key = "state_source"; version = "1.0.0";
+  cachedId = null;
+  explore = [{
+    title: "State", type: "multiPageComicList",
+    load: async () => ({
+      comics: [{ id: "c1", title: "Comic 1", cover: "" }],
+      maxPage: 1
+    })
+  }];
+  comic = {
+    loadInfo: async (id) => {
+      this.cachedId = id;
+      return new ComicDetails({ title: id, chapters: { "1": "Chapter 1" } });
+    },
+    loadEp: async (id, ep) => ({
+      images: ["https://example.com/" + this.cachedId + "/" + ep + ".jpg"]
+    })
+  };
+}
+''';
+    final imported = await admin.post('/api/sources', {'script': script});
+    expect(imported.status, 200, reason: '${imported.body}');
+    final details = await admin.get('/api/comic/state_source/c1');
+    expect(details.status, 200, reason: '${details.body}');
+    final images =
+        await admin.get('/api/comic/state_source/c1/chapter/1/images');
+    expect(images.status, 200, reason: '${images.body}');
+    expect(
+        (images.body['images'] as List).first, 'https://example.com/c1/1.jpg');
+  });
 }

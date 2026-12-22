@@ -56,6 +56,30 @@ void main() {
     expect(title, contains('en_US'));
   }, skip: !binary.existsSync());
 
+  test('element.children excludes whitespace text nodes', () async {
+    const script = r'''
+class ChildrenSource extends ComicSource {
+  name = "Children"; key = "children_source"; version = "1.0.0";
+  search = { load: async () => {
+    const doc = new HtmlDocument('<div id="x"><span>a</span>\n <b>b</b></div>');
+    const node = doc.getElementById('x');
+    const kids = node.children;
+    return {comics: [{
+      id: "1",
+      title: kids.length + ":" + kids[0].text + ":" + kids[1].text + ":" + node.nodes.length,
+      cover: ""
+    }], maxPage: 1};
+  }};
+  comic = { loadInfo: async () => new ComicDetails({title: "x", chapters: {}}) };
+}
+''';
+    final imported = await admin.post('/api/sources', {'script': script});
+    expect(imported.status, 200, reason: '${imported.body}');
+    final search = await admin.get('/api/search?source=children_source&q=x');
+    expect(search.status, 200, reason: '${search.body}');
+    expect(((search.body['comics'] as List).first as Map)['title'], '2:a:b:3');
+  }, skip: !binary.existsSync());
+
   test('source storage and settings persist across calls', () async {
     const script = r'''
 class StorageSource extends ComicSource {
@@ -250,5 +274,35 @@ class ChallengeSource extends ComicSource {
     expect(agents.any((agent) => agent.contains('Chrome/')), true);
     expect(agents.any((agent) => agent.startsWith('Dart/')), true);
     await server.close(force: true);
+  }, skip: !binary.existsSync());
+
+  test('source HTTP requests honor the per-user proxy setting', () async {
+    final proxy = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => proxy.close(force: true));
+    proxy.listen((request) async {
+      request.response.headers.contentType = ContentType.json;
+      request.response.write('{"via":"proxy"}');
+      await request.response.close();
+    });
+    final saved = await admin
+        .patch('/api/settings', {'proxy': '127.0.0.1:${proxy.port}'});
+    expect(saved.status, 200, reason: '${saved.body}');
+
+    const script = r'''
+class ProxySource extends ComicSource {
+  name = "Proxy"; key = "proxy_source"; version = "1.0.0";
+  search = { load: async () => {
+    const res = await Network.get("http://does-not-resolve.invalid/test");
+    const data = JSON.parse(res.body);
+    return {comics: [{id: "1", title: data.via, cover: ""}], maxPage: 1};
+  }};
+  comic = { loadInfo: async () => new ComicDetails({title: "x", chapters: {}}) };
+}
+''';
+    final imported = await admin.post('/api/sources', {'script': script});
+    expect(imported.status, 200, reason: '${imported.body}');
+    final search = await admin.get('/api/search?source=proxy_source&q=x');
+    expect(search.status, 200, reason: '${search.body}');
+    expect(((search.body['comics'] as List).first as Map)['title'], 'proxy');
   }, skip: !binary.existsSync());
 }

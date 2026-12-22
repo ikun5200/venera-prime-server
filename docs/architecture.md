@@ -106,7 +106,9 @@ Request:
     "platform": "linux",
     "data": {"settings": {}, "account": null},
     "settings": {"image_quality": {"type": "select", "default": "Original"}},
-    "cookies": [{"name": "...", "value": "...", "domain": ".mangadex.org", "path": "/"}]
+    "cookies": [{"name": "...", "value": "...", "domain": ".mangadex.org", "path": "/"}],
+    "proxy": "system",
+    "state": {"galleryCache": {}}
   },
   "timeoutMs": 30000
 }
@@ -118,6 +120,7 @@ Response:
   "id": "uuid",
   "ok": true,
   "result": {},
+  "state": {"galleryCache": {}},
   "data": {"settings": {}, "account": null},
   "cookies": [],
   "logs": [{"level": "info", "title": "JS Console", "content": "..."}]
@@ -135,8 +138,18 @@ Per call the sidecar:
    declaration, instantiates it and registers it under its key.
 4. Invokes the requested method path with JSON args and drains the QuickJS job
    queue until the returned Promise settles.
-5. Returns the value as JSON plus mutated source data/cookies and collected logs.
+5. Returns the value as JSON plus mutated source data/cookies, changed source
+   instance fields (`state`) and collected logs. The backend carries `state`
+   into the next call for the same user+source because the original Flutter
+   client keeps one JS instance alive (hitomi's `galleryCache`, nhentai's
+   `tagIdCache`, etc.).
 6. Destroys the runtime. A crash or timeout affects only that call.
+
+`context.proxy` selects the source HTTP route: `system` uses environment proxy
+variables, `direct` forces a direct connection, and an explicit `host:port` /
+`user:pass@host:port` value builds an HTTP or SOCKS5 `ureq::Proxy`. Image and
+cover downloads use the same setting through Dart `HttpClient.findProxy` for
+explicit HTTP proxies.
 
 Why not in-process Dart FFI: a native QuickJS crash or infinite loop would take
 down the API isolate; FFI bindings also make per-call memory accounting and hard

@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:intl/intl.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:path/path.dart' as p;
 
 import '../config.dart';
@@ -38,6 +39,43 @@ class ComicService {
   final PathGuard paths;
   final ContentCacheService contentCache;
   final http.Client httpClient = http.Client();
+
+  /// Honors the per-user `proxy` setting for image/cover downloads. `system`
+  /// and `direct` keep the default client (Dart uses the process environment
+  /// for system proxies); an explicit HTTP proxy gets a short-lived client.
+  http.Client _imageClient(int userId) {
+    final raw = (settings.get(userId, 'proxy') ?? 'system').toString().trim();
+    if (raw.isEmpty) return httpClient;
+    final lower = raw.toLowerCase();
+    if (lower == 'system' ||
+        lower == 'direct' ||
+        lower == 'none' ||
+        lower == 'off') {
+      return httpClient;
+    }
+    final uri = Uri.tryParse(raw.contains('://') ? raw : 'http://$raw');
+    if (uri == null || uri.host.isEmpty) return httpClient;
+    final client = HttpClient();
+    final port = uri.hasPort ? uri.port : 80;
+    client.findProxy = (_) => 'PROXY ${uri.host}:$port';
+    if (uri.userInfo.isNotEmpty) {
+      final parts = uri.userInfo.split(':');
+      final user = Uri.decodeComponent(parts.first);
+      final password = parts.length > 1
+          ? Uri.decodeComponent(parts.sublist(1).join(':'))
+          : '';
+      client.authenticateProxy = (host, proxyPort, scheme, realm) async {
+        client.addProxyCredentials(
+          host,
+          proxyPort,
+          realm ?? '',
+          HttpClientBasicCredentials(user, password),
+        );
+        return true;
+      };
+    }
+    return IOClient(client);
+  }
 
   /// Image configs resolved by `comic.onImageLoad`, reused for on-demand
   /// requests after a prefetch. Configs can contain signed URLs, so keep the
@@ -1153,24 +1191,29 @@ class ComicService {
         request.headers.addAll(headers);
         final data = config['data'];
         if (data is String) request.body = data;
-        final response =
-            await httpClient.send(request).timeout(const Duration(seconds: 30));
-        final bytes = await response.stream.toBytes();
-        if (response.statusCode >= 200 &&
-            response.statusCode < 300 &&
-            bytes.isNotEmpty) {
-          final mime = response.headers['content-type']?.split(';').first ??
-              _guessMime(url);
-          if (persistCache) {
-            _writeCache(userId, cacheKey, bytes, mime,
-                sourceKey: sourceKey,
-                comicId: comicId,
-                epId: epId,
-                imageKey: imageKey);
+        final client = _imageClient(userId);
+        try {
+          final response =
+              await client.send(request).timeout(const Duration(seconds: 30));
+          final bytes = await response.stream.toBytes();
+          if (response.statusCode >= 200 &&
+              response.statusCode < 300 &&
+              bytes.isNotEmpty) {
+            final mime = response.headers['content-type']?.split(';').first ??
+                _guessMime(url);
+            if (persistCache) {
+              _writeCache(userId, cacheKey, bytes, mime,
+                  sourceKey: sourceKey,
+                  comicId: comicId,
+                  epId: epId,
+                  imageKey: imageKey);
+            }
+            return (bytes: bytes, mime: mime);
           }
-          return (bytes: bytes, mime: mime);
+          lastError = 'HTTP ${response.statusCode}';
+        } finally {
+          if (!identical(client, httpClient)) client.close();
         }
-        lastError = 'HTTP ${response.statusCode}';
       } catch (error) {
         lastError = error;
       }
@@ -1412,20 +1455,25 @@ class ComicService {
     };
     final cookie = _cookieHeader(userId, url);
     if (cookie != null) headers['Cookie'] = cookie;
-    final response = await httpClient
-        .get(Uri.parse(url), headers: headers)
-        .timeout(const Duration(seconds: 30));
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw ApiException.sourceError('封面加载失败：${response.statusCode}');
+    final client = _imageClient(userId);
+    try {
+      final response = await client
+          .get(Uri.parse(url), headers: headers)
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw ApiException.sourceError('封面加载失败：${response.statusCode}');
+      }
+      final mime =
+          response.headers['content-type']?.split(';').first ?? _guessMime(url);
+      _writeCache(userId, cacheKey, response.bodyBytes, mime,
+          sourceKey: sourceKey ?? '',
+          comicId: comicId ?? '',
+          epId: '@cover',
+          imageKey: url);
+      return (bytes: response.bodyBytes, mime: mime);
+    } finally {
+      if (!identical(client, httpClient)) client.close();
     }
-    final mime =
-        response.headers['content-type']?.split(';').first ?? _guessMime(url);
-    _writeCache(userId, cacheKey, response.bodyBytes, mime,
-        sourceKey: sourceKey ?? '',
-        comicId: comicId ?? '',
-        epId: '@cover',
-        imageKey: url);
-    return (bytes: response.bodyBytes, mime: mime);
   }
 
   /// Drops the identity-keyed cover cache after favorite metadata is updated,

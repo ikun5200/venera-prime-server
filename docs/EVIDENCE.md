@@ -1245,3 +1245,55 @@ Every acceptance item is backed by a reproducible command, output summary and
   e-hentai explore page 1 returned 25 comics with `maxPage: 2`, 261 chapter
   pages and a 148698-byte WebP through `/api/image`; the temporary diagnostic
   session was deleted after the checks.
+
+## E-33 — Source regressions after upstream site changes; state + proxy parity (2026-12-22) — PASS (local snapshot)
+
+- Reported issue: after several weeks many comic sources stopped working again.
+- Diagnosis: re-ran authenticated readability checks for all 34 admin sources on
+  NAS and compared installed scripts with the upstream `venera-configs`
+  repository. Version strings and script text match upstream; the failures are
+  not a deployment rollback. Three sources failed because of remaining JS-runtime
+  gaps, and the rest because upstream sites/APIs changed or block the NAS
+  network path:
+  - **DOM `children`**: the Rust HTML bridge returned text/whitespace nodes too.
+    For `<tr>\n<td>`, `children[1]` was a text node, so hitomi's
+    `row.children[0].text.trim()` and later `querySelectorAll` failed. Fixed to
+    match DOM element-only `children`; `querySelectorAll` on a non-element now
+    returns `[]`.
+  - **In-memory source state**: the app keeps one QuickJS instance alive, while
+    the sidecar creates a runtime per call. hitomi's `loadInfo` cached
+    `galleryCache` in memory and `loadEp` reads it; every chapter failed with
+    `files.map` undefined. Changed non-config source fields (including Map/Set/
+    Date) are now captured after each call and restored through `context.state`,
+    keyed per user+source and cleared on update/login/logout/settings changes.
+  - **Site markup / implicit chapter**: added runtime patches for baozi's new
+    `h2.catalog-title` and `div.comics-detail__author` markup and wnacg's
+    single-gallery `epId === "0"` fallback (`photos-gallery-aid-<comicId>`).
+  - **Proxy parity**: the Settings → Network `proxy` field used to be
+    stored-only. It is now passed into the sidecar and enforced by ureq
+    (`system`, `direct`, HTTP/SOCKS5, optional credentials) and by image/cover
+    downloads for explicit HTTP proxies. This is the supported way to route
+    sources that work on a phone VPN/proxy but are TLS-blocked from the NAS.
+- Local verification against a consistent snapshot of the NAS database:
+  - All 34 sources checked; 18 are readable after the fixes.
+  - hitomi: `check` readable (catalog/details/pages/image all ok); end-to-end
+    `/api/comic/hitomi/4423251` -> chapter `0` returned 5 AVIF pages, image
+    proxy returned a 162241-byte AVIF. loadInfo 4.3 s, loadEp 1.0 s (the second
+    call would previously have failed).
+  - baozi: `check` readable; details/chapter returned 96 images; image proxy
+    returned a 240380-byte WebP.
+  - wnacg: `check` readable; single-gallery comic `416618` returned 97 WebP
+    pages (previously 404); image proxy returned a 49604-byte WebP.
+  - Remaining 16 failures are external: TLS/DNS/refused (ManHuaGui, comic_walker,
+    happy, mh1234, kavita demo), Cloudflare/403 (ccc, ikmmh,
+    mh18, manhuaren, mycomic, shonen jump+), dead/changed upstream APIs
+    (lizimh page probe, shonen ranking, ykmh 520), demo/login configuration
+    (komga, lanraragi, picacg). Errors are surfaced with their real stage and
+    message; proxy support is available for blocked network paths.
+  - Proxy regression tests: a local HTTP proxy is used for a source `Network.get`
+    and for `/api/image/cover`; both succeed without DNS resolution of the
+    target host. State regression test covers a class field set in `loadInfo`
+    and read in a separate `loadEp` call.
+- Tests: `dart analyze` clean, `dart test` **81/81**; frontend typecheck/build
+  pass, `npm test` **30/30**.
+- CI/NAS: to be filled after deployment.

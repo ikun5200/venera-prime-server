@@ -239,6 +239,20 @@ BLOCKERS (B-010/B-012/B-015 RESOLVED), DECISIONS (D-016..D-018) and EVIDENCE
   first, and the real container re-checked ehentai/Komiic/jm/manga_dex/nhentai/
   ccc/copy_manga/baozi as readable.
 
+- Source regressions after upstream changes (E-33): re-audited all 34 admin
+  sources. Fixed three runtime/site gaps: DOM `children` now excludes text
+  nodes (hitomi), source instance fields persist between calls via
+  `context.state` (hitomi gallery/search/category caches, nhentai tag cache),
+  and runtime patches cover baozi's new `h2.catalog-title` /
+  `div.comics-detail__author` selectors and wnacg's single-gallery chapter `0`
+  URL. Also wired the existing per-user `proxy` setting into Rust source HTTP
+  (HTTP/SOCKS5/system/direct) and Dart image/cover downloads, so sources that
+  work on the phone behind a VPN/proxy can be routed from the NAS. Local
+  snapshot: 18/34 readable; hitomi/baozi/wnacg verified end-to-end with
+  chapters and image proxy. Remaining failures are upstream TLS/DNS/Cloudflare,
+  dead demo servers or changed APIs; errors are shown with their real stage.
+  Tests: 81 backend / 30 frontend.
+
 ## Next
 
 - Output the final delivery report.
